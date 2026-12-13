@@ -48,13 +48,18 @@ function toast(msg, type) {
 }
 
 /* ---------------- Category menu (hamburger) ---------------- */
+function postPrecache(reg) {
+  if (!reg || !reg.active) return;
+  let pin = null;
+  try { pin = localStorage.getItem("dk-pin"); } catch (_) {}
+  reg.active.postMessage({ type: "PRECACHE_ALL", pin: pin || "" });
+}
 function triggerPrecache() {
   if (window.__OFFLINE__) { toast("Bu surumde kitaplik APK icinde; onbellege gerek yok", "error"); return; }
   if (!("serviceWorker" in navigator)) { toast("Service worker desteklenmiyor", "error"); return; }
   if (!confirm("Tum kitaplik dosyalari indirilip cevrimdisi icin onbellege alinacak.\nBu islem veri kullanabilir ve biraz surebilir. Devam edilsin mi?")) return;
-  navigator.serviceWorker.ready.then((reg) => {
-    if (reg.active) reg.active.postMessage({ type: "PRECACHE_ALL" });
-  });
+  try { localStorage.setItem("dk-precache-optin", "1"); } catch (_) {}
+  navigator.serviceWorker.ready.then(postPrecache);
 }
 
 function renderCategories() {
@@ -97,16 +102,38 @@ function closeCatMenu() {
 /* ---------------- Breadcrumb ---------------- */
 function renderBreadcrumb() {
   const el = document.getElementById("breadcrumb");
-  if (!state.path) { el.innerHTML = ""; return; }
+  el.innerHTML = "";
+  if (!state.path) return;
   const parts = state.path.split("/");
-  let html = '<a onclick="goHome()">🏠 Ana Kitaplik</a>';
+  /* Kullanici klasor adlari dogrudan textContent ile yazilir; inline
+   * onclick string interpolation'i (XSS) yerine DOM dinleyicisi kullanilir. */
+  const home = document.createElement("a");
+  home.textContent = "🏠 Ana Kitaplik";
+  home.addEventListener("click", goHome);
+  el.appendChild(home);
   let acc = "";
   parts.forEach((p, i) => {
     acc = acc ? acc + "/" + p : p;
-    html += ' <span class="sep">›</span> ';
-    html += i === parts.length - 1 ? `<span><strong>${esc(p)}</strong></span>` : `<a onclick="openFolder('${esc(acc)}')">${esc(p)}</a>`;
+    el.appendChild(document.createTextNode(" "));
+    const sep = document.createElement("span");
+    sep.className = "sep";
+    sep.textContent = "›";
+    el.appendChild(sep);
+    el.appendChild(document.createTextNode(" "));
+    if (i === parts.length - 1) {
+      const span = document.createElement("span");
+      const strong = document.createElement("strong");
+      strong.textContent = p;
+      span.appendChild(strong);
+      el.appendChild(span);
+    } else {
+      const a = document.createElement("a");
+      a.textContent = p;
+      const target = acc;
+      a.addEventListener("click", () => openFolder(target));
+      el.appendChild(a);
+    }
   });
-  el.innerHTML = html;
 }
 
 /* ---------------- Load & render ---------------- */
@@ -121,6 +148,13 @@ async function load() {
     const data = await res.json();
     state.items = data.items;
     renderGrid();
+    renderCategories();
+    if (pendingOpenFile) {
+      const pf = pendingOpenFile;
+      pendingOpenFile = null;
+      const f = (state.items || []).find((i) => i.type === "file" && i.name === pf);
+      if (f) openFile(f, joinPath(state.path, f.name));
+    }
   } catch (e) {
     grid.innerHTML = '<p class="empty">Klasor okunamadi. Sunucu calisiyor mu kontrol edin.</p>';
   }
@@ -453,16 +487,27 @@ async function doMove() {
 
 /* ---------------- Navigation ---------------- */
 let suppressNextHash = false;
+/* Hash yolu segment segment kodlanir/cozulur; `#`, `%`, `:f=` gibi
+ * karakterler hash'i bozmaz. Eski (kodlanmamis) hash'ler de geriye
+ * donuk acilir. */
+function encHash(s) { return String(s).split("/").map(encodeURIComponent).join("/"); }
+function decHash(s) {
+  try { return String(s).split("/").map(decodeURIComponent).join("/"); }
+  catch (_) { return String(s); }
+}
+/* Derin baglantida dosya, liste hazir olmadan acilmaya calisirsa
+ * load() tamamlaninca acilmak uzere bekletilir. */
+let pendingOpenFile = null;
 function go(p) {
   if (window.__OFFLINE__) {
     const clean = p ? String(p).replace(/^\/+/, "") : "";
     state.path = clean;
     suppressNextHash = true;
-    try { history.pushState({ dk: 1 }, "", "#/" + clean); } catch (_) {}
+    try { history.pushState({ dk: 1 }, "", "#/" + encHash(clean)); } catch (_) {}
     load();
     return;
   }
-  const h = p ? "/" + p : "/";
+  const h = p ? "/" + encHash(p) : "/";
   if (location.hash === "#" + h) {
     state.path = p;
     load();
@@ -518,15 +563,18 @@ window.addEventListener("dknativeback", handleBackButton);
 document.addEventListener("backbutton", handleBackButton, false);
 window.addEventListener("hashchange", () => {
   if (window.__OFFLINE__ && suppressNextHash) { suppressNextHash = false; return; }
-  const raw = decodeURIComponent(location.hash.replace(/^#/, ""));
+  const raw = location.hash.replace(/^#/, "");
   const [pathPart, filePart] = raw.split(":f=");
-  state.path = pathPart.replace(/^\//, "");
+  state.path = decHash(pathPart.replace(/^\//, ""));
   if (filePart !== undefined) {
+    const fname = decHash(filePart);
     if (document.getElementById("viewerModal").hidden) {
-      const f = (state.items || []).find((i) => i.type === "file" && i.name === decodeURIComponent(filePart));
+      const f = (state.items || []).find((i) => i.type === "file" && i.name === fname);
       if (f) openFile(f, joinPath(state.path, f.name));
+      else { pendingOpenFile = fname; load(); } /* liste bayat/iksiz: tazele ve tekrar dene */
     }
   } else {
+    pendingOpenFile = null;
     closeViewer();
     load();
   }
@@ -718,7 +766,12 @@ async function runScanOcr() {
     fd.append("format", "txt");
     fd.append("lang", lang);
     fd.append("mode", "preview");
-    fd.append("file", state.scanOcrFile || state.scanFile);
+    const ocrSrc = state.scanOcrFile || state.scanFile;
+    const ocrImg = await asPdfImage(ocrSrc);
+    const ocrName = ocrImg === ocrSrc
+      ? String(ocrSrc.name || "tarama.jpg")
+      : String(ocrSrc.name || "tarama").replace(/\.\w+$/, "") + ".png";
+    fd.append("file", ocrImg, ocrName);
     const res = await dapi("/api/scan", { method: "POST", body: fd });
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
@@ -734,7 +787,8 @@ async function runScanOcr() {
       prog.hidden = true;
     }
   } catch (e) {
-    toast("Baglanti hatasi", "error");
+    toast(e && /Gorsel/.test(e.message || "") ? e.message : "Baglanti hatasi", "error");
+    prog.hidden = true;
   } finally {
     btn.disabled = false;
     prog.hidden = prog.textContent === "Belge taranıyor (OCR), ilk kullanimda dil verisi indirilir..." ? true : prog.hidden;
@@ -756,7 +810,11 @@ async function saveScan() {
       fd.append("path", state.scanPath);
       fd.append("name", name);
       fd.append("format", "pdf");
-      for (const f of state.scanFiles) fd.append("file", f);
+      for (const f of state.scanFiles) {
+        const img = await asPdfImage(f);
+        const base = String(f.name || "sayfa").replace(/\.\w+$/, "");
+        fd.append("file", img, img === f ? (f.name || "sayfa") : base + ".png");
+      }
       prog.hidden = false;
       prog.textContent = "PDF olusturuluyor (" + state.scanFiles.length + " sayfa)...";
       res = await dapi("/api/scan", { method: "POST", body: fd });
@@ -775,7 +833,7 @@ async function saveScan() {
     if (res.ok) { toast("Kaydedildi: " + (data.name || name)); closeScan(); load(); }
     else toast(data.error || "Kayit basarisiz", "error");
   } catch (e) {
-    toast("Baglanti hatasi", "error");
+    toast(e && /Gorsel/.test(e.message || "") ? e.message : "Baglanti hatasi", "error");
   } finally {
     btn.disabled = false;
     prog.hidden = true;
@@ -849,7 +907,7 @@ function openFile(item, rel) {
   document.getElementById("viewerModal").hidden = false;
   document.body.style.overflow = "hidden";
   if (!window.__OFFLINE__) {
-    location.hash = (state.path ? "/" + state.path : "/") + ":f=" + encodeURIComponent(item.name);
+    location.hash = (state.path ? "/" + encHash(state.path) : "/") + ":f=" + encodeURIComponent(item.name);
   }
 
   const ext = (item.ext || "").toLowerCase();
@@ -955,10 +1013,13 @@ function youtubeIdFromUrl(url) {
 
 let videoDrag = null;
 
+let videoDragInited = false;
 function initVideoDrag() {
+  if (videoDragInited) return; /* document dinleyicileri her acilista tekrar eklenmesin */
   const modal = document.getElementById("videoModal").querySelector(".modal.video");
-  const head = modal.querySelector(".modal-head");
+  const head = modal && modal.querySelector(".modal-head");
   if (!modal || !head) return;
+  videoDragInited = true;
   head.addEventListener("mousedown", videoDragStart);
   document.addEventListener("mousemove", (e) => videoDragMove(e));
   document.addEventListener("mouseup", videoDragEnd);
@@ -998,25 +1059,37 @@ function videoDragEnd() {
   modal.classList.remove("dragging");
 }
 
+/* PDF ic baglantilari pdfjs'ten gelir; yalnizca http(s) URL'lere izin ver
+ * (javascript:/data: vb. uygulama kokeninde calisir). */
+function safeWebUrl(url) {
+  try {
+    const u = new URL(String(url), location.href);
+    if (u.protocol === "https:" || u.protocol === "http:") return u.href;
+  } catch (_) {}
+  return null;
+}
+
 function openPdfLink(url) {
   const title = (viewingItem && viewingItem.name) || "Bağlantı";
-  if (isYoutube(url)) {
-    const id = youtubeIdFromUrl(url);
-    if (!id) { window.open(url, "_blank", "noopener"); return; }
+  const safe = safeWebUrl(url);
+  if (!safe) { toast("Bu baglanti turu desteklenmiyor", "error"); return; }
+  if (isYoutube(safe)) {
+    const id = youtubeIdFromUrl(safe);
+    if (!id) { window.open(safe, "_blank", "noopener"); return; }
     document.getElementById("videoTitle").textContent = title;
     document.getElementById("videoFrame").innerHTML =
       '<iframe src="https://www.youtube-nocookie.com/embed/' + id +
       '?autoplay=1&rel=0&playsinline=1" title="YouTube video" ' +
       'allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>';
-    document.getElementById("videoOpenLink").href = url;
+    document.getElementById("videoOpenLink").href = safe;
     document.getElementById("videoModal").hidden = false;
     initVideoDrag();
     return;
   }
   document.getElementById("webTitle").textContent = title;
-  document.getElementById("webTitle").title = url;
-  document.getElementById("webFrame").src = url;
-  document.getElementById("webOpenLink").href = url;
+  document.getElementById("webTitle").title = safe;
+  document.getElementById("webFrame").src = safe;
+  document.getElementById("webOpenLink").href = safe;
   document.getElementById("webModal").hidden = false;
 }
 
@@ -1197,6 +1270,30 @@ function preprocessImage(file) {
   });
 }
 
+/* PDF/OCR'a girecek gorseli PNG/JPEG disindan (webp/gif/bmp) PNG'ye
+ * cevirir; pdf-lib ve gorsel okuyucular yalnizca PNG/JPEG gobmez. */
+function asPdfImage(file) {
+  const t = String((file && file.type) || "").toLowerCase();
+  const n = String((file && file.name) || "").toLowerCase();
+  if (t === "image/png" || t === "image/jpeg" || /\.(png|jpe?g)$/.test(n)) return Promise.resolve(file);
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      try {
+        const cv = document.createElement("canvas");
+        cv.width = img.width;
+        cv.height = img.height;
+        cv.getContext("2d").drawImage(img, 0, 0);
+        cv.toBlob((b) => (b ? resolve(b) : reject(new Error("Gorsel cevrilemedi"))), "image/png");
+      } catch (e) { reject(e); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Gorsel okunamadi")); };
+    img.src = url;
+  });
+}
+
 /* ---------------- Scan page stack + crop ---------------- */
 function renderScanStack() {
   const stack = document.getElementById("scanStack");
@@ -1232,12 +1329,17 @@ function renderScanStack() {
 }
 
 function removeScanPage(i) {
-  if (i === state.scanFiles.length - 1) {
-    state.scanFile = null;
+  const removed = state.scanFiles.splice(i, 1)[0];
+  /* Aktif/OCR sayfasi silindiyse kalan son sayfaya bagla; yoksa butun
+   * sayfalar silinince temizle (buton "kamera ile cekin" demesin). */
+  if (!state.scanFiles.includes(state.scanFile)) {
+    state.scanFile = state.scanFiles[state.scanFiles.length - 1] || null;
+    state.scanOcrFile = null;
+    state.scanTextReady = false;
+  } else if (state.scanOcrFile === removed) {
     state.scanOcrFile = null;
     state.scanTextReady = false;
   }
-  state.scanFiles.splice(i, 1);
   renderScanStack();
 }
 
@@ -1393,9 +1495,12 @@ document.getElementById("scanInput").addEventListener("change", async (e) => {
     setTimeout(() => { prog.hidden = true; }, 2500);
   }
 });
-const initialHash = decodeURIComponent(location.hash.replace(/^#/, ""));
-const initialPath = initialHash.split(":f=")[0].replace(/^\//, "");
+const initialRaw = location.hash.replace(/^#/, "");
+const initialParts = initialRaw.split(":f=");
+const initialPath = decHash(initialParts[0].replace(/^\//, ""));
 state.path = initialPath;
+/* Derin baglantida dosya acilisi: liste hazir olunca load() acar. */
+if (initialParts[1]) pendingOpenFile = decHash(initialParts[1]);
 if (!initialPath && history.state === null) history.pushState({ guard: true }, "", location.hash || "#/");
 document.querySelectorAll('input[name="sfmt"]').forEach((r) => r.addEventListener("change", toggleScanFormat));
 document.getElementById("viewerModal").addEventListener("click", (e) => {
@@ -1457,9 +1562,12 @@ if (!window.__OFFLINE__ && "serviceWorker" in navigator) {
   });
   function autoPrecache() {
     if (!navigator.onLine) return;
-    navigator.serviceWorker.ready.then((reg) => {
-      if (reg.active) reg.active.postMessage({ type: "PRECACHE_ALL" });
-    });
+    /* Onaysiz tum kitapligi indirmek mobil veri israfidir; yalnizca
+     * kullanici "Tumunu Onbellege Al" ile onay verdiyse calisir. */
+    let opted = false;
+    try { opted = localStorage.getItem("dk-precache-optin") === "1"; } catch (_) {}
+    if (!opted) return;
+    navigator.serviceWorker.ready.then(postPrecache);
   }
   window.addEventListener("load", autoPrecache);
   window.addEventListener("online", autoPrecache);

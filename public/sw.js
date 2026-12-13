@@ -38,10 +38,27 @@ self.addEventListener("activate", (e) => {
 
 let precaching = false;
 
-async function precacheAll(client) {
+/* Kota dolunca cache.put reddedilir; cevabi bozmamak icin hep sarmala. */
+function safePut(cache, req, res) {
+  return cache.put(req, res).catch(() => {});
+}
+
+async function precacheAll(client, pin) {
   if (precaching) return;
   precaching = true;
   const cache = await caches.open(CACHE);
+  /* Sunucu PIN ile korunuyorsa precache fetch'leri de baslik tasinir;
+   * x-dk-precache ayrica rate limit icin ayr butce alir. */
+  const hd = { "x-dk-precache": "1" };
+  if (pin) hd["x-dk-pin"] = pin;
+  async function fetchRetry(url) {
+    let r = await fetch(url, { headers: hd });
+    if (r.status === 429) {
+      await new Promise((res) => setTimeout(res, 3000));
+      r = await fetch(url, { headers: hd });
+    }
+    return r;
+  }
   const report = (done, total) => {
     if (client) client.postMessage({ type: "PRECACHE_PROGRESS", done, total });
   };
@@ -55,8 +72,8 @@ async function precacheAll(client) {
       if (cachedTree) {
         data = await cachedTree.json();
       } else {
-        const res = await fetch(url);
-        if (res.ok) await cache.put(url, res.clone());
+        const res = await fetchRetry(url);
+        if (res.ok) await safePut(cache, url, res.clone());
         data = await res.clone().json();
       }
       for (const item of data.items || []) {
@@ -85,8 +102,8 @@ async function precacheAll(client) {
         const url = (isText ? "/api/read?path=" : "/api/file?path=") + encodeURIComponent(rel);
         try {
           if (!(await cache.match(url))) {
-            const r = await fetch(url);
-            if (r.ok) await cache.put(url, r);
+            const r = await fetchRetry(url);
+            if (r.ok) await safePut(cache, url, r);
           }
         } catch (_) {}
         done++;
@@ -102,7 +119,7 @@ async function precacheAll(client) {
 
 self.addEventListener("message", (e) => {
   if (e.data && e.data.type === "PRECACHE_ALL") {
-    e.waitUntil(precacheAll(e.source));
+    e.waitUntil(precacheAll(e.source, e.data.pin || ""));
   }
 });
 
@@ -112,11 +129,29 @@ async function staleWhileRevalidate(req) {
   const revalidate = fetch(req).then((res) => {
     if (res && res.ok) {
       const copy = res.clone();
-      cache.put(req, copy);
+      safePut(cache, req, copy);
     }
     return res;
   }).catch(() => null);
   return hit || revalidate;
+}
+
+/* /api/* icin network-first: yukleme/duzenleme sonrasi liste bayat
+ * donmesin; cevrimdisi olunca on bellekten devam et. Aga2sn'de
+ * cevap gelmezse bayat on bellege dus (yavas baglantida bekleme). */
+async function networkFirstApi(req) {
+  const cache = await caches.open(CACHE);
+  try {
+    const fetchP = fetch(req);
+    const timeoutP = new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 2000));
+    const res = await Promise.race([fetchP, timeoutP]);
+    if (res && res.ok) safePut(cache, req, res.clone());
+    return res;
+  } catch (_) {
+    const hit = await cache.match(req);
+    if (hit) return hit;
+    return Response.error();
+  }
 }
 
 self.addEventListener("fetch", (e) => {
@@ -124,10 +159,15 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin) return;
 
+  /* &_= cache-buster'lar bilincli taze ister; on bellege yazilmasin
+   * (her zaman yeni anahtar olusturup on bellegi sisirirdi). */
+  const bust = url.searchParams.has("_");
+
   if (url.pathname.startsWith("/api/")) {
-    e.respondWith(staleWhileRevalidate(e.request));
+    e.respondWith(bust ? fetch(e.request).catch(() => Response.error()) : networkFirstApi(e.request));
     return;
   }
+  if (bust) return;
 
   if (e.request.mode === "navigate") {
     e.respondWith(
@@ -135,7 +175,7 @@ self.addEventListener("fetch", (e) => {
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put("./index.html", copy));
+            caches.open(CACHE).then((c) => safePut(c, "./index.html", copy));
           }
           return res;
         })
