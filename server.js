@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const http = require("http");
+const crypto = require("crypto");
 const { Document, Packer, Paragraph, TextRun } = require("docx");
 const { PDFDocument } = require("pdf-lib");
 const { createWorker, PSM } = require("tesseract.js");
@@ -16,7 +17,54 @@ if (!fs.existsSync(STORAGE)) fs.mkdirSync(STORAGE, { recursive: true });
 if (!fs.existsSync(OCR_CACHE)) fs.mkdirSync(OCR_CACHE, { recursive: true });
 
 const app = express();
-app.use(express.json());
+/* Render gibi reverse-proxy arkasinda gercek istemci IP'sini gormek icin */
+app.set("trust proxy", 1);
+app.use(express.json({ limit: "5mb" }));
+
+/* Temel guvenlik basliklari */
+app.use((req, res, next) => {
+  res.set("X-Content-Type-Options", "nosniff");
+  res.set("X-Frame-Options", "SAMEORIGIN");
+  res.set("Referrer-Policy", "same-origin");
+  next();
+});
+
+/* Basit hiz siniri (istek/dakika, IP basina).
+ * PIN'DEN ONCE mount edilir: yanlis PIN denemeleri de sinirlansin
+ * (aksi halde 401 donen istek limiter'a ulasmaz, kaba kuvvet acik olur). */
+const rlHits = new Map();
+function rateLimit(req, res, next) {
+  const precache = req.get("x-dk-precache") === "1";
+  const now = Date.now();
+  const key = (req.ip || "unknown") + (precache ? "#p" : "");
+  const max = precache ? 2000 : 300;
+  let e = rlHits.get(key);
+  if (!e || now - e.start > 60000) { e = { start: now, n: 0 }; rlHits.set(key, e); }
+  if (rlHits.size > 2000) {
+    for (const [k, v] of rlHits) if (now - v.start > 60000) rlHits.delete(k);
+  }
+  e.n++;
+  if (e.n > max) return res.status(429).json({ error: "Cok fazla istek, biraz bekleyin" });
+  next();
+}
+app.use(["/api", "/offline-data"], rateLimit);
+
+/* Basit PIN korumasi: DK_PIN ortam degiskeni tanimlanirsa /api/* ve
+ * /offline-data (kitaplik icerigi) istekleri `x-dk-pin` basligi ister;
+ * tanimlanmazsa kapali kalir (yerel kullanim). */
+const DK_PIN = String(process.env.DK_PIN || "");
+function pinMatches(got) {
+  const a = Buffer.from(String(got), "utf8");
+  const b = Buffer.from(DK_PIN, "utf8");
+  if (a.length !== b.length) { crypto.timingSafeEqual(b, b); return false; }
+  return crypto.timingSafeEqual(a, b);
+}
+function pinGuard(req, res, next) {
+  if (!DK_PIN) return next();
+  if (pinMatches(req.get("x-dk-pin") || "")) return next();
+  res.status(401).json({ error: "PIN gerekli", auth: true });
+}
+app.use(["/api", "/offline-data"], pinGuard);
 
 app.get("/sw.js", (req, res) => {
   res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
@@ -112,20 +160,20 @@ app.get("/api/tree", (req, res) => {
     const items = listTree(target);
     res.json({ path: relSlash, items });
   } catch (e) {
-    res.status(400).json({ error: e.message });
+    console.error(e); res.status(400).json({ error: "Islem basarisiz" });
   }
 });
 
-function searchTree(dir, q) {
-  const out = [];
+function searchTree(dir, q, out = [], limit = 200) {
   const lower = q.toLowerCase();
   const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => compareNames(a, b));
   for (const e of entries) {
+    if (out.length >= limit) return out;
     const full = path.join(dir, e.name);
     const rel = path.relative(STORAGE, full).split(path.sep).join("/");
     if (e.isDirectory()) {
       if (e.name.toLowerCase().includes(lower)) out.push({ name: e.name, type: "folder", rel });
-      out.push(...searchTree(full, q));
+      searchTree(full, q, out, limit);
     } else {
       const st = fs.statSync(full);
       const ext = path.extname(e.name).toLowerCase();
@@ -154,7 +202,7 @@ app.get("/api/search", (req, res) => {
     if (!q) return res.json({ items: [] });
     res.json({ items: searchTree(STORAGE, q) });
   } catch (e) {
-    res.status(400).json({ error: e.message });
+    console.error(e); res.status(400).json({ error: "Islem basarisiz" });
   }
 });
 
@@ -167,7 +215,7 @@ app.post("/api/folder", (req, res) => {
     fs.mkdirSync(target, { recursive: true });
     res.json({ ok: true });
   } catch (e) {
-    res.status(400).json({ error: e.message });
+    console.error(e); res.status(400).json({ error: "Islem basarisiz" });
   }
 });
 
@@ -181,7 +229,7 @@ app.post("/api/write", (req, res) => {
     fs.writeFileSync(target, String(content == null ? "" : content), "utf8");
     res.json({ ok: true, name });
   } catch (e) {
-    res.status(400).json({ error: e.message });
+    console.error(e); res.status(400).json({ error: "Islem basarisiz" });
   }
 });
 
@@ -230,7 +278,7 @@ app.post("/api/rename", (req, res) => {
     fs.renameSync(oldPath, newPath);
     res.json({ ok: true, name: newName });
   } catch (e) {
-    res.status(400).json({ error: e.message });
+    console.error(e); res.status(400).json({ error: "Islem basarisiz" });
   }
 });
 
@@ -240,7 +288,7 @@ app.get("/api/read", (req, res) => {
     if (!fs.existsSync(target) || !fs.statSync(target).isFile()) return res.status(404).json({ error: "Dosya bulunamadi" });
     res.send(fs.readFileSync(target, "utf8"));
   } catch (e) {
-    res.status(400).json({ error: e.message });
+    console.error(e); res.status(400).json({ error: "Islem basarisiz" });
   }
 });
 
@@ -256,7 +304,7 @@ app.post("/api/update", async (req, res) => {
     }
     res.json({ ok: true });
   } catch (e) {
-    res.status(400).json({ error: e.message });
+    console.error(e); res.status(400).json({ error: "Islem basarisiz" });
   }
 });
 
@@ -270,7 +318,7 @@ app.delete("/api/item", (req, res) => {
     else fs.unlinkSync(target);
     res.json({ ok: true });
   } catch (e) {
-    res.status(400).json({ error: e.message });
+    console.error(e); res.status(400).json({ error: "Islem basarisiz" });
   }
 });
 
@@ -295,7 +343,7 @@ app.post("/api/move", (req, res) => {
     fs.renameSync(src, destFull);
     res.json({ ok: true });
   } catch (e) {
-    res.status(400).json({ error: e.message });
+    console.error(e); res.status(400).json({ error: "Islem basarisiz" });
   }
 });
 
@@ -309,7 +357,7 @@ app.get("/api/file", (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     fs.createReadStream(target).pipe(res);
   } catch (e) {
-    res.status(400).send(e.message);
+    console.error(e); res.status(400).send("Islem basarisiz");
   }
 });
 
@@ -319,7 +367,7 @@ app.get("/api/download", (req, res) => {
     if (!fs.existsSync(target)) return res.status(404).send("Dosya bulunamadi");
     res.download(target, path.basename(target));
   } catch (e) {
-    res.status(400).send(e.message);
+    console.error(e); res.status(400).send("Islem basarisiz");
   }
 });
 
@@ -328,8 +376,27 @@ const SCAN_LANGS = ["tur", "eng", "ara"];
 const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 const scanUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 30 * 1024 * 1024 },
+  /* 20 dosya x 15MB = 300MB ust siniri (es zamanli isteklerle RAM sisirmesin) */
+  limits: { fileSize: 15 * 1024 * 1024, files: 20 },
 });
+
+/* OCR es zamanliligi siniri: ayni anda en fazla 2 tesseract worker,
+ * kuyrukta en fazla 10 bekleyen istek (bellek sisirmesin). */
+let ocrActive = 0;
+let ocrWaiting = 0;
+const OCR_MAX = 2;
+const OCR_QUEUE_MAX = 10;
+async function ocrLimited(imagePath, lang) {
+  if (ocrActive >= OCR_MAX && ocrWaiting >= OCR_QUEUE_MAX) {
+    throw new Error("OCR cok yogun, biraz bekleyin");
+  }
+  ocrWaiting++;
+  try {
+    while (ocrActive >= OCR_MAX) await new Promise((r) => setTimeout(r, 250));
+  } finally { ocrWaiting--; }
+  ocrActive++;
+  try { return await ocrText(imagePath, lang); } finally { ocrActive--; }
+}
 
 async function imageToPdf(imagePaths, pdfPath) {
   const pdfDoc = await PDFDocument.create();
@@ -339,9 +406,13 @@ async function imageToPdf(imagePaths, pdfPath) {
   const maxW = pageW - margin * 2;
   const maxH = pageH - margin * 2;
   for (const imagePath of imagePaths) {
-    const ext = path.extname(imagePath).toLowerCase();
     const bytes = fs.readFileSync(imagePath);
-    const img = ext === ".png" ? await pdfDoc.embedPng(bytes) : await pdfDoc.embedJpg(bytes);
+    const isPng = bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50;
+    const isJpeg = bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8;
+    if (!isPng && !isJpeg) {
+      throw new Error("Desteklenmeyen gorsel formati (yalnizca PNG/JPEG): " + path.basename(imagePath));
+    }
+    const img = isPng ? await pdfDoc.embedPng(bytes) : await pdfDoc.embedJpg(bytes);
     const page = pdfDoc.addPage([pageW, pageH]);
     const scale = Math.min(maxW / img.width, maxH / img.height);
     const w = img.width * scale;
@@ -401,7 +472,7 @@ app.post("/api/scan", scanUpload.array("file", 20), async (req, res) => {
       const ocrLang = SCAN_LANGS.includes(lang) ? lang : "tur";
       const tmp = tempImage(files[0]);
       tmps.push(tmp);
-      const text = await ocrText(tmp, ocrLang);
+      const text = await ocrLimited(tmp, ocrLang);
       return res.json({ ok: true, text });
     }
 
@@ -423,11 +494,11 @@ app.post("/api/scan", scanUpload.array("file", 20), async (req, res) => {
       const ocrLang = SCAN_LANGS.includes(lang) ? lang : "tur";
       const tmp = tempImage(files[0]);
       tmps.push(tmp);
-      await writeTextDoc(target, await ocrText(tmp, ocrLang), fmt);
+      await writeTextDoc(target, await ocrLimited(tmp, ocrLang), fmt);
     }
     res.json({ ok: true, name: path.basename(target) });
   } catch (e) {
-    res.status(400).json({ error: e.message });
+    console.error(e); res.status(400).json({ error: "Islem basarisiz" });
   } finally {
     for (const t of tmps) {
       if (t && fs.existsSync(t)) {
@@ -435,6 +506,17 @@ app.post("/api/scan", scanUpload.array("file", 20), async (req, res) => {
       }
     }
   }
+});
+
+/* Body-parser / beklenmeyen hatalar icin JSON cevabi (413 cok buyuk
+ * istek gibi durumlar istemciye acik mesajla doner). */
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (err && err.type === "entity.too.large") {
+    return res.status(413).json({ error: "Istek cok buyuk (en fazla 5MB)" });
+  }
+  console.error(err);
+  res.status(400).json({ error: "Gecersiz istek" });
 });
 
 function lanAddresses() {
