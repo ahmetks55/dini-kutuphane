@@ -13,7 +13,38 @@
   const IS_NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
   window.__OFFLINE__ = IS_NATIVE;
   if (!IS_NATIVE) {
-    window.dapi = function dapi(path, opts) { return fetch(path, opts); };
+    /* Web/PWA: sunucu DK_PIN ile korunuyorsa PIN'i sakla ve isteklere
+     * ekle; 401 alinca bir kez sor (es zamanli cagrilarda tek prompt). */
+    const PIN_KEY = "dk-pin";
+    let pinCancelled = false;
+    let pinPromptPromise = null;
+    function askPin() {
+      if (!pinPromptPromise) {
+        pinPromptPromise = new Promise((resolve) => {
+          const p = window.prompt("Bu sunucu PIN ile korunuyor. PIN girin:");
+          if (p == null || p === "") { pinCancelled = true; resolve(null); return; }
+          try { localStorage.setItem(PIN_KEY, p); } catch (_) {}
+          resolve(p);
+        }).finally(() => { pinPromptPromise = null; });
+      }
+      return pinPromptPromise;
+    }
+    window.dapi = async function dapi(path, opts) {
+      opts = opts || {};
+      let pin = null;
+      try { pin = localStorage.getItem(PIN_KEY); } catch (_) {}
+      if (pin) opts.headers = Object.assign({}, opts.headers, { "x-dk-pin": pin });
+      let res = await fetch(path, opts);
+      if (res.status === 401 && !pinCancelled) {
+        try { localStorage.removeItem(PIN_KEY); } catch (_) {}
+        const p = await askPin();
+        if (!p) return res;
+        opts.headers = Object.assign({}, opts.headers, { "x-dk-pin": p });
+        res = await fetch(path, opts);
+        if (res.status === 401) pinCancelled = true;
+      }
+      return res;
+    };
     return;
   }
 
@@ -123,12 +154,59 @@
     }
     return null;
   }
+  /* rel "del" mi? Kendi tombstone'u her zaman gecerli; ust klasor
+   * tombstone'u yalnizca o klasor TAINMAMIS/ADLANDIRILMAMISSA gecerli
+   * (taşıma/yeniden adlandırmada ust klasor "del" olur ama icerik yeni
+   * ad altinda yasar - alias hedefi canliysa ust tombstone yok sayilir). */
   function relDel(rel, mm) {
+    if (mm.get(rel) === "del") return true;
     const parts = rel.split("/");
-    for (let i = parts.length; i >= 0; i--) {
-      if (mm.get(parts.slice(0, i).join("/")) === "del") return true;
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const p = parts.slice(0, i).join("/");
+      if (mm.get(p) === "del" && !isLiveAliasTarget(p, mm)) return true;
     }
     return false;
+  }
+
+  function isViaVal(v) { return typeof v === "string" && v.startsWith("via:"); }
+
+  /* rel'in kanonik (icerik uzayindaki) hedefi. Alias altinda yazma/
+   * olusturma islemleri bu yola yazilmalidir, yoksa treeOf yonlendirmesi
+   * icerigi gostermez. */
+  async function canonRel(rel) {
+    if (!rel) return rel;
+    return ultimateVia(rel, await metaMap());
+  }
+
+  /* rel'in nihai (icerik uzayindaki) hedefini zincir + on ek alias'larini
+   * cozer. Ornek: mm[B]="via:A" ise ultimateVia("B/sub") = "A/sub". */
+  function ultimateVia(rel, mm) {
+    let cur = rel || "";
+    for (let guard = 0; guard < 50; guard++) {
+      const v = viaSplit(cur, mm);
+      if (!v) break;
+      const mapped = v[1] + cur.slice(v[0].length);
+      if (mapped === cur) break;
+      cur = mapped;
+    }
+    return cur;
+  }
+
+  /* t bir alias hedefi mi? (bir baskasi "via:t" ile henuz canli gosteriyorsa)
+   * Canli hedefler metaMap snapshot'inda bir kez hesaplanir; relDel'in
+   * her cagrisinda tüm mm taramasi yapilmasin (aramada quadratik egilim). */
+  const _liveTargets = new WeakMap();
+  function liveTargets(mm) {
+    let s = _liveTargets.get(mm);
+    if (!s) {
+      s = new Set();
+      for (const [k, v] of mm) if (isViaVal(v)) s.add(ultimateVia(k, mm));
+      _liveTargets.set(mm, s);
+    }
+    return s;
+  }
+  function isLiveAliasTarget(t, mm) {
+    return !!t && liveTargets(mm).has(t);
   }
   function nodeTypeM(rel, mm, ks) {
     const via = viaSplit(rel, mm);
@@ -409,15 +487,22 @@
   function validName(name) { return !!name && !/[\\/:*?"<>|]/.test(name); }
 
   async function opWrite(rel, name, content) {
+    if (!validName(name)) return { status: 400, error: "Gecersiz dosya adi" };
+    rel = await canonRel(rel);
     const fileName = /\.\w+$/.test(name) ? name : name + ".txt";
+    const ext = /\.(txt|md)$/i.test(fileName) ? fileName.slice(fileName.lastIndexOf(".")).toLowerCase() : ".txt";
     const targetRel = rel ? rel + "/" + fileName : fileName;
     if (await exists(targetRel)) return { status: 409, error: "Bu isimde bir dosya zaten var" };
-    await overlayPut(targetRel, new Blob([String(content == null ? "" : content)], { type: "text/plain;charset=utf-8" }), ".txt");
+    /* Paket dosyasi silinmis (tombstone'lu) ve ayni adla yeniden yaziliyor:
+     * del kalirsa dosya kaydedilir ama listede gorunmez. */
+    if (await isDeleted(targetRel)) await metaDelete(targetRel);
+    await overlayPut(targetRel, new Blob([String(content == null ? "" : content)], { type: "text/plain;charset=utf-8" }), ext);
     return { ok: true, name };
   }
 
   async function opCreateFolder(rel, name) {
     if (!validName(name)) return { status: 400, error: "Gecersiz klasor adi" };
+    rel = await canonRel(rel);
     const targetRel = rel ? rel + "/" + name : name;
     if (await exists(targetRel)) return { status: 409, error: "Bu isimde bir klasor zaten var" };
     await metaSet(targetRel, "dir");
@@ -430,19 +515,27 @@
     const parent = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
     const newRel = parent ? parent + "/" + newName : newName;
     if (await exists(newRel)) return { status: 409, error: "Bu isimde bir oge zaten var" };
-    await metaSet(newRel, "via:" + rel);
+    /* Zinciri kir: alias ise nihai icerik yolunu isaretle (yoksa
+     * via:via: zinciri icerigi gorunmez yapar). Geri donus (hedef = yeni
+     * ad) durumunda self-alias yerine tombstone'u kaldir. */
+    const target = await ultimateVia(rel, await metaMap());
+    if (newRel === target) await metaDelete(newRel);
+    else await metaSet(newRel, "via:" + target);
     await metaSet(rel, "del");
     return { ok: true, name: newName };
   }
 
   async function opMove(rel, dest) {
     if (!await exists(rel)) return { status: 404, error: "Oge bulunamadi" };
+    if (dest) dest = await canonRel(dest);
     if (dest && rel.indexOf(dest + "/") === 0) return { status: 400, error: "Klasor kendi icine tasinamaz" };
     const name = rel.split("/").pop();
     const newRel = dest ? dest + "/" + name : name;
     if (dest && !(await exists(dest))) return { status: 400, error: "Hedef klasor bulunamadi" };
     if (await exists(newRel)) return { status: 409, error: "Hedefte ayni isimde bir ogeler zaten var" };
-    await metaSet(newRel, "via:" + rel);
+    const target = await ultimateVia(rel, await metaMap());
+    if (newRel === target) await metaDelete(newRel);
+    else await metaSet(newRel, "via:" + target);
     await metaSet(rel, "del");
     return { ok: true };
   }
@@ -464,6 +557,7 @@
 
   async function opUpload(rel, file) {
     const name = file.name || "dosya";
+    rel = await canonRel(rel);
     const targetRel = rel ? rel + "/" + name : name;
     if (await isDeleted(targetRel)) await metaDelete(targetRel);
     const blob = new Blob([await file.arrayBuffer()], { type: file.type || "application/octet-stream" });
@@ -547,6 +641,26 @@
     }
   }
 
+  /* PNG/JPEG disindaki gorselleri (webp/gif/bmp) PNG'ye cevirir. */
+  async function canvasPngBytes(f) {
+    const url = URL.createObjectURL(f);
+    try {
+      const img = await new Promise((res, rej) => {
+        const i = new Image();
+        i.onload = () => res(i);
+        i.onerror = () => rej(new Error("Gorsel okunamadi"));
+        i.src = url;
+      });
+      const cv = document.createElement("canvas");
+      cv.width = img.width;
+      cv.height = img.height;
+      cv.getContext("2d").drawImage(img, 0, 0);
+      const blob = await new Promise((res) => cv.toBlob(res, "image/png"));
+      if (!blob) throw new Error("Gorsel cevrilemedi");
+      return await blob.arrayBuffer();
+    } finally { URL.revokeObjectURL(url); }
+  }
+
   async function pdfFromImages(files) {
     const script = document.createElement("script");
     const ok = await new Promise((res) => {
@@ -563,8 +677,12 @@
     const maxW = pageW - margin * 2, maxH = pageH - margin * 2;
     for (const f of files) {
       const bytes = await f.arrayBuffer();
-      const isPng = /\.png$/i.test(f.name || "");
-      const img = isPng ? await pdfDoc.embedPng(bytes) : await pdfDoc.embedJpg(bytes);
+      const head = new Uint8Array(bytes.slice(0, 4));
+      const isPng = head[0] === 0x89 && head[1] === 0x50;
+      const isJpeg = head[0] === 0xff && head[1] === 0xd8;
+      const img = isPng ? await pdfDoc.embedPng(bytes)
+        : isJpeg ? await pdfDoc.embedJpg(bytes)
+        : await pdfDoc.embedPng(await canvasPngBytes(f));
       const page = pdfDoc.addPage([pageW, pageH]);
       const scale = Math.min(maxW / img.width, maxH / img.height);
       const w = img.width * scale, h = img.height * scale;
@@ -574,7 +692,10 @@
   }
 
   async function handleScan(req) {
-    const isForm = req.headers && String(req.headers["content-type"] || "").startsWith("multipart/");
+    /* FormData'da tarayici content-type basligini kendisi ekler; dapi()
+     * baslik gondermediginde govde uzerinden tespit et (yoksa 400). */
+    const isForm = req.body instanceof FormData ||
+      (req.headers && String(req.headers["content-type"] || "").startsWith("multipart/"));
     const isJson = req.headers && String(req.headers["content-type"] || "").includes("application/json");
     let body = {};
     let files = [];
@@ -601,7 +722,8 @@
     const name = String(body.name || "").trim();
     if (!name) return { status: 400, error: "Dosya adi gerekli" };
     const baseName = name.replace(/\.(pdf|docx|txt)$/i, "");
-    const targetRel = (body.path ? body.path + "/" : "") + baseName + "." + fmt;
+    const scanFolder = await canonRel(body.path || "");
+    const targetRel = (scanFolder ? scanFolder + "/" : "") + baseName + "." + fmt;
     if (await exists(targetRel)) return { status: 409, error: "Bu isimde bir dosya zaten var" };
 
     if (fmt === "pdf") {
