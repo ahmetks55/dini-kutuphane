@@ -9,4 +9,5 @@ android/app/src/main/assets/public/
 public/offline-data/
 public/vendor/
 *.log
+.ocr-cache/
 .DS_Store

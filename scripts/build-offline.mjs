@@ -47,7 +47,6 @@ async function main() {
     manifest.files[rel] = { ext: path.extname(rel).toLowerCase(), size: st.size, mtime: st.mtimeMs };
   }
   fs.writeFileSync(path.join(OFFLINE_DATA, "index.json"), JSON.stringify(manifest));
-  const mb = (fs.statSync(path.join(OFFLINE_DATA, "index.json")).size + fs.readdirSync(OFFLINE_DATA).length) / 1;
   console.log(`  ${files.length} dosya + index.json -> public/offline-data (${(offlineSize() / 1024 / 1024).toFixed(1)} MB)`);
 
   console.log("== vendor bundle ==");
