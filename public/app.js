@@ -487,6 +487,22 @@ async function doMove() {
 
 /* ---------------- Navigation ---------------- */
 let suppressNextHash = false;
+/* Kendi yaptigimiz hash gezinmelerinden gelen popstate'i yut.
+ * Chrome 103+ (ve Android WebView) location.hash degisiminde de popstate
+ * tetikler; bu da handleBackButton'i sahte "geri tusu" gibi calistirip
+ * kategori tikkinda cikis onayi, dosya tikkinda viewer'in aninda
+ * kapanmasina yol acardi. popstate hashchange'den ONCE gelir; sayac
+ * popstate'te tuketilir, hashchange normal isini yapar. */
+let selfNavPending = 0;
+/* Son islenen hash: popstate'te "URL degismedi mi?" (kocken geri tusu)
+ * diye karsilastirmak icin. hashchange sonunda guncellenir. */
+let lastSeenHash = location.hash;
+function setHash(h) {
+  const target = "#" + h;
+  if (location.hash === target) return; /* ayni hash = olay yok, sayac sarmaz */
+  selfNavPending++;
+  location.hash = h;
+}
 /* Hash yolu segment segment kodlanir/cozulur; `#`, `%`, `:f=` gibi
  * karakterler hash'i bozmaz. Eski (kodlanmamis) hash'ler de geriye
  * donuk acilir. */
@@ -499,6 +515,8 @@ function decHash(s) {
  * load() tamamlaninca acilmak uzere bekletilir. */
 let pendingOpenFile = null;
 function go(p) {
+  /* Kok yolu her seferinde "" olarak normalize et ("//" uretmemek icin). */
+  if (p === "/" || p === "#/") p = "";
   if (window.__OFFLINE__) {
     const clean = p ? String(p).replace(/^\/+/, "") : "";
     state.path = clean;
@@ -512,11 +530,11 @@ function go(p) {
     state.path = p;
     load();
   } else {
-    location.hash = h;
+    setHash(h);
   }
 }
 function openFolder(rel) { go(rel); }
-function goHome() { go("/"); }
+function goHome() { go(""); }
 /* ---------------- Back button (Android) ---------------- */
 function isAnyModalOpen() {
   const ids = ["viewerModal","videoModal","webModal","renameModal","editModal",
@@ -558,13 +576,35 @@ function handleBackButton() {
   try { window.close(); } catch (_) {}
   setTimeout(() => { window.location.replace("exit.html"); }, 120);
 }
-window.addEventListener("popstate", handleBackButton);
+window.addEventListener("popstate", (e) => {
+  /* Kendi hash gezinmemizden gelen popstate: geri tusu gibi isleme. */
+  if (selfNavPending > 0) { selfNavPending--; return; }
+  /* Gercek ileri/geri gezinmede popstate, hashchange'den ONCE gelir ve
+   * state.path henuz tazedir. Cevrimici modda:
+   *  - Kokta iki kez "kok" ise (guard girkisinden geri, "#/" -> "") ve
+   *    hedef guard degilse: koke gelindi, cikis onayi goster.
+   *  - Diger her durumda: sadece acik modal kapatilir; yol ve liste
+   *    guncellemesini hashchange yapar (forward'da eski kok yoldan
+   *    sahte "cikis onayi" cikmasin diye).
+   * Offline modda hashchange suppressNextHash ile bastirildigi icin yol
+   * isi handleBackButton uzerinden yapilmaya devam eder. */
+  if (window.__OFFLINE__) { handleBackButton(); return; }
+  const rootish = (h) => !h || h === "#" || h === "#/";
+  if (rootish(location.hash) && rootish(lastSeenHash) && !(e.state && e.state.guard)) {
+    handleBackButton();
+    return;
+  }
+  closeTopModal();
+});
 window.addEventListener("dknativeback", handleBackButton);
 document.addEventListener("backbutton", handleBackButton, false);
 window.addEventListener("hashchange", () => {
+  /* popstate hic gelmeyen tarayicilarda (Firefox) sayac bayatlamasin;
+   * Chrome'da popstate zaten once gelip sayaci tuketmistir. */
+  setTimeout(() => { selfNavPending = 0; }, 0);
   if (window.__OFFLINE__ && suppressNextHash) { suppressNextHash = false; return; }
-  const raw = location.hash.replace(/^#/, "");
-  const [pathPart, filePart] = raw.split(":f=");
+  lastSeenHash = location.hash;
+  const raw = location.hash.replace(/^#/, "");  const [pathPart, filePart] = raw.split(":f=");
   state.path = decHash(pathPart.replace(/^\//, ""));
   if (filePart !== undefined) {
     const fname = decHash(filePart);
@@ -907,7 +947,7 @@ function openFile(item, rel) {
   document.getElementById("viewerModal").hidden = false;
   document.body.style.overflow = "hidden";
   if (!window.__OFFLINE__) {
-    location.hash = (state.path ? "/" + encHash(state.path) : "/") + ":f=" + encodeURIComponent(item.name);
+    setHash((state.path ? "/" + encHash(state.path) : "/") + ":f=" + encodeURIComponent(item.name));
   }
 
   const ext = (item.ext || "").toLowerCase();
