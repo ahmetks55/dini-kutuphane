@@ -29,6 +29,7 @@ jobs:
       - name: Verify APK is present and matches latest version
         run: |
           test -f apk/DiniKutuphane.apk
-          test -f apk/DiniKutuphane-v74.apk
-          cmp apk/DiniKutuphane.apk apk/DiniKutuphane-v74.apk
-          echo "APK OK: varsayilan dosya v74 ile ayni"
+          latest=$(ls apk/DiniKutuphane-v*.apk | sort -V | tail -n 1)
+          test -n "$latest"
+          cmp apk/DiniKutuphane.apk "$latest"
+          echo "APK OK: varsayilan dosya $latest ile ayni"
