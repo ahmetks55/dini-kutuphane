@@ -97,14 +97,42 @@ test("APK: /apk/DiniKutuphane.apk indirilebilir (200, >1MB)", async () => {
 
 test("APK: surumlu dosya da mevcut ve ayni boyutta", async () => {
   const a = await fetch(`${BASE}/apk/DiniKutuphane.apk`, { method: "HEAD" });
-  const b = await fetch(`${BASE}/apk/DiniKutuphane-v74.apk`, { method: "HEAD" });
+  const b = await fetch(`${BASE}/apk/DiniKutuphane-v75.apk`, { method: "HEAD" });
   assert.strictEqual(a.status, 200);
   assert.strictEqual(b.status, 200);
   assert.strictEqual(
     a.headers.get("content-length"),
     b.headers.get("content-length"),
-    "varsayilan APK v74 ile ayni boyutta olmali"
+    "varsayilan APK v75 ile ayni boyutta olmali"
   );
+});
+
+test("GERI TUSU: MainActivity WebView history yerine dknativeback kullanir", () => {
+  const src = fs.readFileSync(
+    path.join(ROOT, "android/app/src/main/java/com/dinikutuphane/app/MainActivity.java"),
+    "utf8"
+  );
+  /* Yorumlari ayikla: koddaki eski mantik anlatimi testi yaniltmasin. */
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  assert.match(code, /dknativeback/, "dknativeback gonderilmeli");
+  assert.ok(!code.includes("goBack()"), "wv.goBack() kullanilmamali (history desenkronu)");
+});
+
+test("GERI TUSU: app.js __DKREADY__ bayragini tanimlar", async () => {
+  const res = await fetch(`${BASE}/app.js`);
+  assert.strictEqual(res.status, 200);
+  const body = await res.text();
+  assert.match(body, /window\.__DKREADY__\s*=\s*true/);
+});
+
+test("ILAHILER: Ayrilmis Ilahiler klasoru en az 100 PDF dondurur", async () => {
+  const res = await fetch(
+    `${BASE}/api/tree?path=${encodeURIComponent("Ilahiler/Ayrılmış İlahiler")}`
+  );
+  assert.strictEqual(res.status, 200);
+  const data = await res.json();
+  const pdfs = (data.items || []).filter((i) => i.type === "file" && i.name.endsWith(".pdf"));
+  assert.ok(pdfs.length >= 100, `en az 100 PDF bekleniyordu, got: ${pdfs.length}`);
 });
 
 test("PWA: /sw.js no-cache basligiyla gelir", async () => {

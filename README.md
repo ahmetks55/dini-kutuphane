@@ -10,18 +10,19 @@ Bilgisayarda yerel sunucu olarak, telefonda ise **Android APK** veya tarayıcı 
 
 ### Android APK indir
 
-**[⬇ DiniKutuphane.apk (v74 — en son sürüm)](https://github.com/ahmetks55/dini-kutuphane/raw/main/apk/DiniKutuphane.apk)**
+**[⬇ DiniKutuphane.apk (v75 — en son sürüm)](https://github.com/ahmetks55/dini-kutuphane/raw/main/apk/DiniKutuphane.apk)**
 
 1. Yukarıdaki bağlantıdan APK'yı telefona indirin.
 2. Bilinmeyen kaynaklardan yükleme izni verin (İlk açılışta Android sorar).
 3. Yükleyip açın — tüm kitaplık **çevrimdışı** hazır.
 
-> Sürümlü kopya: [`apk/DiniKutuphane-v74.apk`](https://github.com/ahmetks55/dini-kutuphane/raw/main/apk/DiniKutuphane-v74.apk)
+> Sürümlü kopya: [`apk/DiniKutuphane-v75.apk`](https://github.com/ahmetks55/dini-kutuphane/raw/main/apk/DiniKutuphane-v75.apk)
 
 ### APK sürüm geçmişi
 
 | Sürüm | Tarih | İçerik |
 |-------|-------|--------|
+| v75 | 17.12.2026 | geri tuşu kök düzeltmesi (WebView history bağımlılığı kaldırıldı), ilahi PDF'leri tek tek bölme |
 | v74 | 16.12.2026 | popstate/geri tuşu, offline katman, PIN güvenliği, XSS düzeltmeleri |
 | v73 | 08.09.2026 | hızlı klasör/dosya açılışı (ağacın önbelleklenmesi) |
 

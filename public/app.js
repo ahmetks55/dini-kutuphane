@@ -1615,9 +1615,13 @@ if (!window.__OFFLINE__ && "serviceWorker" in navigator) {
 
 load();
 
-const APP_VERSION = "v73";
+const APP_VERSION = "v75";
 const verEl = document.getElementById("appVersion");
 if (verEl) {
   verEl.textContent = "Sürüm " + APP_VERSION + " · APK DiniKutuphane-" + APP_VERSION + ".apk";
   verEl.title = "Uygulama: " + APP_VERSION + " | APK: DiniKutuphane-" + APP_VERSION + ".apk";
 }
+
+/* Android geri tusu (MainActivity.onBackPressed) bu bayragi bekler:
+ * dinleyiciler ve navigasyon hazir olmadan dknativeback gonderilmez. */
+window.__DKREADY__ = true;

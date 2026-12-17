@@ -11,6 +11,13 @@ const NM = path.join(ROOT, "node_modules");
 const OFFLINE_DATA = path.join(PUB, "offline-data");
 const VENDOR = path.join(PUB, "vendor");
 
+/* APK'ya GOMULMEYEN klasorler.
+ * - "Ilahiler/Ayrılmış İlahiler": tek tek PDF bolme ciktilari (~92 MB).
+ *   APK'ya girse APK ~170 MB olur ve GitHub'in 100 MB dosya limitini
+ *   asar. Bu dosyalar web/sunucu tarafinda erisilebilir; APK'da birlesik
+ *   "01-Ilahiler.pdf" zaten yer alir. */
+const SKIP_PREFIXES = ["Ilahiler/Ayrılmış İlahiler"];
+
 const LANGS = ["tur", "eng", "ara"];
 const TESSDATA_URL = (lang) => `https://tessdata.projectnaptha.com/4.0.0/${lang}.traineddata.gz`;
 
@@ -26,6 +33,7 @@ function walk(dir, rel, out) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, e.name);
     const childRel = rel ? rel + "/" + e.name : e.name;
+    if (SKIP_PREFIXES.some((p) => childRel === p || childRel.startsWith(p + "/"))) continue;
     if (e.isDirectory()) walk(full, childRel, out);
     else out.push(childRel);
   }
