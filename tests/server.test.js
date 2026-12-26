@@ -97,13 +97,13 @@ test("APK: /apk/DiniKutuphane.apk indirilebilir (200, >1MB)", async () => {
 
 test("APK: surumlu dosya da mevcut ve ayni boyutta", async () => {
   const a = await fetch(`${BASE}/apk/DiniKutuphane.apk`, { method: "HEAD" });
-  const b = await fetch(`${BASE}/apk/DiniKutuphane-v75.apk`, { method: "HEAD" });
+  const b = await fetch(`${BASE}/apk/DiniKutuphane-v76.apk`, { method: "HEAD" });
   assert.strictEqual(a.status, 200);
   assert.strictEqual(b.status, 200);
   assert.strictEqual(
     a.headers.get("content-length"),
     b.headers.get("content-length"),
-    "varsayilan APK v75 ile ayni boyutta olmali"
+    "varsayilan APK v76 ile ayni boyutta olmali"
   );
 });
 
@@ -116,6 +116,36 @@ test("GERI TUSU: MainActivity WebView history yerine dknativeback kullanir", () 
   const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
   assert.match(code, /dknativeback/, "dknativeback gonderilmeli");
   assert.ok(!code.includes("goBack()"), "wv.goBack() kullanilmamali (history desenkronu)");
+});
+
+test("GERI TUSU: Android 16 yolu OnBackPressedCallback ile acik (targetSdk 36'da onBackPressed cagrilmaz)", () => {
+  const src = fs.readFileSync(
+    path.join(ROOT, "android/app/src/main/java/com/dinikutuphane/app/MainActivity.java"),
+    "utf8"
+  );
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  assert.match(
+    code,
+    /getOnBackPressedDispatcher\(\)\.addCallback/,
+    "OnBackPressedCallback kaydi olmali: Android 16'da onBackPressed cagrilmaz, kayitsiz callback'te activity onaysiz kapanir"
+  );
+  assert.match(code, /OnBackPressedCallback/, "OnBackPressedCallback import/olusturma olmali");
+  /* Fallback super.onBackPressed() olamaz: dispatcher callback'i tekrar
+     cagirir -> sonsuz dongu. finish() olmali. */
+  assert.ok(
+    !code.includes("super.onBackPressed()"),
+    "fallback super.onBackPressed() olmamali (callback ile sonsuz dongu); finish() kullanilmali"
+  );
+
+  const manifest = fs.readFileSync(
+    path.join(ROOT, "android/app/src/main/AndroidManifest.xml"),
+    "utf8"
+  );
+  assert.match(
+    manifest,
+    /android:enableOnBackInvokedCallback="false"/,
+    "manifest'te predictive back opt-out olmali (Android 16 targetSdk 36 varsayilani)"
+  );
 });
 
 test("GERI TUSU: app.js __DKREADY__ bayragini tanimlar", async () => {
