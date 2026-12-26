@@ -97,13 +97,13 @@ test("APK: /apk/DiniKutuphane.apk indirilebilir (200, >1MB)", async () => {
 
 test("APK: surumlu dosya da mevcut ve ayni boyutta", async () => {
   const a = await fetch(`${BASE}/apk/DiniKutuphane.apk`, { method: "HEAD" });
-  const b = await fetch(`${BASE}/apk/DiniKutuphane-v76.apk`, { method: "HEAD" });
+  const b = await fetch(`${BASE}/apk/DiniKutuphane-v77.apk`, { method: "HEAD" });
   assert.strictEqual(a.status, 200);
   assert.strictEqual(b.status, 200);
   assert.strictEqual(
     a.headers.get("content-length"),
     b.headers.get("content-length"),
-    "varsayilan APK v76 ile ayni boyutta olmali"
+    "varsayilan APK v77 ile ayni boyutta olmali"
   );
 });
 
@@ -163,6 +163,33 @@ test("ILAHILER: Ayrilmis Ilahiler klasoru en az 100 PDF dondurur", async () => {
   const data = await res.json();
   const pdfs = (data.items || []).filter((i) => i.type === "file" && i.name.endsWith(".pdf"));
   assert.ok(pdfs.length >= 100, `en az 100 PDF bekleniyordu, got: ${pdfs.length}`);
+});
+
+test("DUALAR: Diyanet PDF'inden bolunmus yeni icerik (en az 35 PDF, docx kalmamis)", async () => {
+  const res = await fetch(`${BASE}/api/tree?path=Dualar`);
+  assert.strictEqual(res.status, 200);
+  const data = await res.json();
+  const items = data.items || [];
+  const pdfs = items.filter((i) => i.type === "file" && i.name.endsWith(".pdf"));
+  const docx = items.filter((i) => i.type === "file" && i.name.endsWith(".docx"));
+  assert.ok(pdfs.length >= 35, `en az 35 PDF bekleniyordu, got: ${pdfs.length}`);
+  assert.strictEqual(docx.length, 0, "eski docx dualar kaldirilmis olmali");
+});
+
+test("MERASIMLER: yeni klasor II. Bolum icerigiyle dolu (en az 25 PDF)", async () => {
+  const res = await fetch(`${BASE}/api/tree?path=Merasimler`);
+  assert.strictEqual(res.status, 200);
+  const data = await res.json();
+  const pdfs = (data.items || []).filter((i) => i.type === "file" && i.name.endsWith(".pdf"));
+  assert.ok(pdfs.length >= 25, `en az 25 PDF bekleniyordu, got: ${pdfs.length}`);
+});
+
+test("VAAZ: III. Bolum icerigi PDF olarak eklendi (en az 7 PDF)", async () => {
+  const res = await fetch(`${BASE}/api/tree?path=Vaaz`);
+  assert.strictEqual(res.status, 200);
+  const data = await res.json();
+  const pdfs = (data.items || []).filter((i) => i.type === "file" && i.name.endsWith(".pdf"));
+  assert.ok(pdfs.length >= 7, `en az 7 PDF bekleniyordu, got: ${pdfs.length}`);
 });
 
 test("PWA: /sw.js no-cache basligiyla gelir", async () => {

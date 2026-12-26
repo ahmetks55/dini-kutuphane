@@ -1615,7 +1615,7 @@ if (!window.__OFFLINE__ && "serviceWorker" in navigator) {
 
 load();
 
-const APP_VERSION = "v76";
+const APP_VERSION = "v77";
 const verEl = document.getElementById("appVersion");
 if (verEl) {
   verEl.textContent = "Sürüm " + APP_VERSION + " · APK DiniKutuphane-" + APP_VERSION + ".apk";

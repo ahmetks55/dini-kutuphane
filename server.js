@@ -117,7 +117,7 @@ function sanitizeFilename(name, fallback) {
 }
 
 function compareNames(a, b) {
-  return a.name.localeCompare(b.name, "tr", { sensitivity: "base" });
+  return a.name.localeCompare(b.name, "tr", { sensitivity: "base", numeric: true });
 }
 
 const TEXT_EXTS = new Set([".txt", ".md"]);

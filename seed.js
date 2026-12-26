@@ -799,30 +799,9 @@ const ottDuaIltica = [
 
 (async () => {
   console.log("Dini Kutuphane ornek icerigi uretiliyor...\n");
-  await save("Dualar", "Program_Duasi", programDuasi);
-  await save("Dualar", "Hatim_Duasi", hatimDuasi);
-  await save("Dualar", "Vaaz-Baslama-Duasi", vaazBaslama);
-  await save("Dualar", "Cenaze-Duasi-Erkek", cenazeErkek);
-  await save("Dualar", "Cenaze-Duasi-Kadin", cenazeKadin);
-  await save("Dualar", "Cenaze-Duasi-Cocuk", cenazeCocuk);
-  await save("Dualar", "Kabir-Ziyareti-Duasi", kabirZiyareti);
-  await save("Dualar", "Kabir-Ziyaretinde-Yapilacak-Dua", kabirDua);
-  await save("Dualar", "Telkin-Duasi", telkin);
-  await save("Dualar", "Nisan-Duasi", nisanDuasi);
-  await save("Dualar", "Nikah-Duasi", nikahDuasi);
-  await save("Dualar", "Gelin-Ugurlama-Duasi", gelinUgurlama);
-  await save("Dualar", "Yeni-Dogan-Cocuk-Duasi", yeniDogan);
-  await save("Dualar", "Sunnet-Duasi", sunnetDuasi);
-  await save("Dualar", "Pazar-Duasi", pazarDuasi);
-  await save("Dualar", "Isyeri-Acilis-Temel-Atma-Duasi", isyeriAcilis);
-  await save("Dualar", "Yagmur-Duasi", yagmurDuasi);
-  await save("Dualar", "Umre-Ugurlama-Duasi", umreUgurlama);
-  await save("Dualar", "Haci-Ugurlama-Duasi", haciUgurlama);
-  await save("Dualar", "Asker-Ugurlama-Duasi", askerUgurlama);
-  await save("Dualar", "Bebek-Isim-Koyma-Duasi", isimKoyma);
-  await save("Dualar", "Seyyidul-Istigfar", seyyidulIstigfar);
-  await save("Dualar", "Kurban-Keserken-Okunan-Dualar", kurbanDualari);
-  await save("Dualar", "Nazar-Duasi", nazarDuasi);
+  /* Dualar artik "Diyanet Akademisine Gore Dualar ve Merasimler" PDF'inin
+   * scripts/split-dualar.js ile bolunmus hali (storage/Dualar/*.pdf);
+   * buradan yeniden olusturulmaz. */
   await save("Sureler", "Ayetul-Kursi", ayetulKursi);
   await save("Sureler", "Hasr-Suresi-Son-Uc-Ayet", hasr);
   await save("Sureler", "Ahzab-56-Salavat-Ayeti", ahzab);

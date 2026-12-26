@@ -1,4 +1,4 @@
-﻿const CACHE = "dini-kutuphane-v76";
+﻿const CACHE = "dini-kutuphane-v77";
 const CORE = [
   "./",
   "./index.html",

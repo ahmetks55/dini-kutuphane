@@ -51,7 +51,7 @@
   /* ---------- yardimcilar ---------- */
   const DB_NAME = "dk-offline";
   const DB_VER = 1;
-  const trColl = new Intl.Collator("tr", { sensitivity: "base" });
+  const trColl = new Intl.Collator("tr", { sensitivity: "base", numeric: true });
 
   function dbOpen() {
     return new Promise((resolve, reject) => {

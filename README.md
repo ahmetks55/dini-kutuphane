@@ -10,18 +10,19 @@ Bilgisayarda yerel sunucu olarak, telefonda ise **Android APK** veya tarayıcı 
 
 ### Android APK indir
 
-**[⬇ DiniKutuphane.apk (v76 — en son sürüm)](https://github.com/ahmetks55/dini-kutuphane/raw/main/apk/DiniKutuphane.apk)**
+**[⬇ DiniKutuphane.apk (v77 — en son sürüm)](https://github.com/ahmetks55/dini-kutuphane/raw/main/apk/DiniKutuphane.apk)**
 
 1. Yukarıdaki bağlantıdan APK'yı telefona indirin.
 2. Bilinmeyen kaynaklardan yükleme izni verin (İlk açılışta Android sorar).
 3. Yükleyip açın — tüm kitaplık **çevrimdışı** hazır.
 
-> Sürümlü kopya: [`apk/DiniKutuphane-v76.apk`](https://github.com/ahmetks55/dini-kutuphane/raw/main/apk/DiniKutuphane-v76.apk)
+> Sürümlü kopya: [`apk/DiniKutuphane-v77.apk`](https://github.com/ahmetks55/dini-kutuphane/raw/main/apk/DiniKutuphane-v77.apk)
 
 ### APK sürüm geçmişi
 
 | Sürüm | Tarih | İçerik |
 |-------|-------|--------|
+| v77 | 26.12.2026 | Diyanet duaları PDF'i 79 dosyaya ayrıldı: Dualar yenilendi (eski docx'ler kaldırıldı), **Merasimler** klasörü eklendi, Vaaz III. bölümle zenginleştirildi, dosya sıralaması iyileştirildi |
 | v76 | 17.12.2026 | çıkış onayı Android 16'da görünmüyordu: `onBackPressed` targetSdk 36'da çağrılmıyor → `OnBackPressedCallback` + manifest opt-out eklendi |
 | v75 | 17.12.2026 | geri tuşu kök düzeltmesi (WebView history bağımlılığı kaldırıldı), ilahi PDF'leri tek tek bölme |
 | v74 | 16.12.2026 | popstate/geri tuşu, offline katman, PIN güvenliği, XSS düzeltmeleri |
